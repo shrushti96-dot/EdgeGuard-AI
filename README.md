@@ -78,7 +78,8 @@ Measured on the **500-sample held-out test set** (`models/model_metrics.json`):
 
 - **Confusion Matrix (500 test samples):** `TN = 359`, `FP = 26`, `FN = 36`, `TP = 79`.
 - **Top Feature Importances:** Process Temperature (`28.58%`), Tool Wear (`25.67%`), Torque (`13.91%`), Air Temperature (`13.48%`), Rotational Speed (`9.57%`), Machine Load (`8.79%`).
-- **Single-Sample Inference Optimization:** Switching `RandomForestClassifier` inference from `n_jobs=-1` (DataFrame input) to `n_jobs=1` (NumPy array fast-path) reduced measured CPU prediction latency from **~72.9 ms** to **~11–22 ms** per snapshot.
+- **Single-Sample Inference Optimization:** Switching `RandomForestClassifier` inference from `n_jobs=-1` (DataFrame input) to `n_jobs=1` (NumPy array fast-path) reduced measured CPU prediction latency from **~72.9 ms** to **~11–23 ms** per snapshot.
+- **Benchmark Hardware & Environment:** Windows 11 (AMD64), 8-core / 16-thread `AuthenticAMD` CPU, 15.4 GB RAM, Python 3.12.10, `scikit-learn 1.9.1`, `pandas 3.1.1`, `streamlit 1.67.0`.
 
 ---
 
@@ -105,6 +106,7 @@ EdgeGuard-AI/
 ├── azure_ml_register.py            # Azure ML SDK v2 model registration CLI utility
 ├── requirements.txt                # Python dependencies
 ├── .env.example                    # Optional Azure ML & simulation configuration template
+├── .github/workflows/ci.yml        # Automated Python 3.11/3.12 unit test CI
 ├── LICENSE                         # MIT License
 ├── src/
 │   ├── __init__.py

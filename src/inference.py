@@ -1,14 +1,14 @@
 import os
 import time
+import warnings
 import joblib
 import numpy as np
-import pandas as pd
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, List
 
 class EdgeInferenceEngine:
     """
     Lightweight, optimized local edge inference runtime for EdgeGuard AI.
-    Loads serialized RandomForest artifact and executes millisecond-scale
+    Loads serialized RandomForest artifact and executes low-latency
     predictive maintenance inference without requiring external cloud connectivity.
     """
     def __init__(self, model_path: str = None):
@@ -53,6 +53,28 @@ class EdgeInferenceEngine:
             self.feature_names = list(self.baseline_means.keys())
             self.model_version = "1.0.0"
 
+        # Single-sample edge inference is significantly faster with n_jobs=1
+        # because it avoids joblib thread-pool dispatch overhead on each tick.
+        if hasattr(self.model, "n_jobs"):
+            self.model.n_jobs = 1
+
+    def _extract_feature_vector(self, reading: Dict[str, float]) -> np.ndarray:
+        """Validates and extracts ordered feature values for inference."""
+        if not isinstance(reading, dict):
+            raise ValueError("Telemetry reading must be a dictionary.")
+
+        values = []
+        for feat in self.feature_names:
+            raw_val = reading.get(feat, self.baseline_means.get(feat, 0.0))
+            try:
+                val = float(raw_val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for sensor '{feat}': {raw_val!r}") from exc
+            if not np.isfinite(val):
+                raise ValueError(f"Non-finite value for sensor '{feat}': {raw_val!r}")
+            values.append(val)
+        return np.array([values], dtype=np.float64)
+
     def predict(self, reading: Dict[str, float], risk_threshold: float = 0.50) -> Dict[str, Any]:
         """
         Executes edge prediction on a single telemetry snapshot.
@@ -65,20 +87,23 @@ class EdgeInferenceEngine:
                 - torque
                 - tool_wear
                 - machine_load
-            risk_threshold (float): Decision cutoff for failure risk alert
+            risk_threshold (float): Decision cutoff in (0, 1) for failure risk alert.
 
         Returns:
             dict containing prediction class, calibrated risk score, risk level,
             edge latency, feature influences, and timestamp.
         """
+        if not (0.0 < risk_threshold < 1.0):
+            raise ValueError(f"risk_threshold must be between 0 and 1 (exclusive), got {risk_threshold}")
+
         t_start = time.perf_counter()
 
-        # Construct single-row DataFrame with explicit ordering
-        ordered_data = {feat: [reading.get(feat, self.baseline_means.get(feat, 0.0))] for feat in self.feature_names}
-        input_df = pd.DataFrame(ordered_data)
+        input_array = self._extract_feature_vector(reading)
 
-        # Predict probability of failure risk (class 1)
-        probabilities = self.model.predict_proba(input_df)[0]
+        # Predict probability of failure risk (class 1) using NumPy fast-path
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="X does not have valid feature names")
+            probabilities = self.model.predict_proba(input_array)[0]
         risk_score = float(probabilities[1])
 
         # Binary decision based on configured operational threshold
@@ -126,14 +151,18 @@ class EdgeInferenceEngine:
         latency_ms = round((t_end - t_start) * 1000.0, 2)
 
         # Physical safety rule boundary check (distinct from statistical ML model)
+        proc_temp = float(input_array[0][self.feature_names.index("process_temperature")]) if "process_temperature" in self.feature_names else float(reading.get("process_temperature", 0))
+        torque_val = float(input_array[0][self.feature_names.index("torque")]) if "torque" in self.feature_names else float(reading.get("torque", 0))
+        wear_val = float(input_array[0][self.feature_names.index("tool_wear")]) if "tool_wear" in self.feature_names else float(reading.get("tool_wear", 0))
+        speed = float(input_array[0][self.feature_names.index("rotational_speed")]) if "rotational_speed" in self.feature_names else float(reading.get("rotational_speed", 1550.0))
+
         safety_violations = []
-        if reading.get("process_temperature", 0) > 46.5:
+        if proc_temp > 46.5:
             safety_violations.append("Process Temperature > 46.5°C")
-        if reading.get("torque", 0) > 68.0:
+        if torque_val > 68.0:
             safety_violations.append("Torque > 68.0 Nm")
-        if reading.get("tool_wear", 0) > 200.0:
+        if wear_val > 200.0:
             safety_violations.append("Tool Wear > 200 min")
-        speed = reading.get("rotational_speed", 1550.0)
         if speed < 1300.0 or speed > 2150.0:
             safety_violations.append(f"Rotational Speed ({speed} RPM) outside tolerance")
 
@@ -141,7 +170,7 @@ class EdgeInferenceEngine:
         if is_failure_risk:
             health_state = "Critical"
             status_color = "#ef4444"
-        elif risk_score >= 0.32 or len(safety_violations) > 0:
+        elif risk_score >= min(0.32, risk_threshold * 0.64) or len(safety_violations) > 0:
             health_state = "Warning"
             status_color = "#f59e0b"
         else:
@@ -164,6 +193,10 @@ class EdgeInferenceEngine:
             "input_reading": reading,
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
         }
+
+    def predict_batch(self, readings: List[Dict[str, float]], risk_threshold: float = 0.50) -> List[Dict[str, Any]]:
+        """Executes edge inference over a list of telemetry snapshots."""
+        return [self.predict(item, risk_threshold=risk_threshold) for item in readings]
 
 # Global singleton helper
 _inference_engine_instance = None

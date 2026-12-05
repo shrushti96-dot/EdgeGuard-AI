@@ -302,6 +302,22 @@ class MachineFleetManager:
             m["feature_influences"] = pred["feature_influences"]
             m["last_update"] = time.strftime("%H:%M:%S")
 
+    def reevaluate_fleet(self, risk_threshold: float = 0.50):
+        """Re-evaluates current machine readings under an updated risk threshold."""
+        for m in self.machines.values():
+            pred = self.engine.predict(m["reading"], risk_threshold=risk_threshold)
+            m["prediction"] = pred["prediction"]
+            m["status_label"] = pred["status_label"]
+            m["health_state"] = pred.get("health_state", "Normal")
+            m["status_color"] = pred.get("status_color", "#10b981")
+            m["risk_score"] = pred["risk_score"]
+            m["risk_score_pct"] = pred["risk_score_pct"]
+            m["risk_level"] = pred["risk_level"]
+            m["latency_ms"] = pred["latency_ms"]
+            m["safety_violations"] = pred.get("safety_violations", [])
+            m["has_safety_violation"] = pred.get("has_safety_violation", False)
+            m["feature_influences"] = pred["feature_influences"]
+
     def get_fleet_summary(self) -> Dict[str, Any]:
         total = len(self.machines)
         critical_count = sum(1 for m in self.machines.values() if m["health_state"] == "Critical")
@@ -309,6 +325,7 @@ class MachineFleetManager:
         normal_count = sum(1 for m in self.machines.values() if m["health_state"] == "Normal")
         active_alerts = critical_count + warning_count
         avg_risk = round(sum(m["risk_score_pct"] for m in self.machines.values()) / max(total, 1), 1)
+        avg_latency = round(sum(m.get("latency_ms", 0.0) for m in self.machines.values()) / max(total, 1), 2)
 
         return {
             "total_machines": total,
@@ -317,5 +334,6 @@ class MachineFleetManager:
             "critical_count": critical_count,
             "active_alerts": active_alerts,
             "avg_risk_pct": avg_risk,
+            "avg_latency_ms": avg_latency,
             "all_healthy": active_alerts == 0
         }
